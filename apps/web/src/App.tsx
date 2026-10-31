@@ -1,0 +1,15 @@
+import { Route, Routes } from 'react-router-dom'
+import './App.css'
+import CheckoutPage from './pages/CheckoutPage'
+import QRPage from './pages/QrPage'
+
+function App() {
+  return (
+    <Routes>
+      <Route path='/' element={<CheckoutPage />} />
+      <Route path='/qr' element={<QRPage />} />
+    </Routes>
+  )
+}
+
+export default App
