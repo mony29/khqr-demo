@@ -1,63 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-/* eslint-disable @typescript-eslint/no-unused-vars */
-// import { BakongKHQR, IndividualInfo, khqrData } from 'bakong-khqr';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-import { MERCHANT, PRODUCT } from '../config';
-import { useEffect, useState } from 'react';
-import { BakongKHQR, IndividualInfo, isCrcValid, khqrData } from '../lib/khqr';
-import { QRCodeSVG } from 'qrcode.react';
-import type { KHQRResponse, QRResult } from '../types/khqr';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { QRCodeSVG } from 'qrcode.react'
+import { fetchOrder, NotFoundError } from '../lib/api'
+import type { Order } from '../lib/api'
 
-type Order = {
-  name: string;
-  amount: number;
-}
-
-type Status =
-  | 'pending'
-  | 'paid'
-  | 'expired';
-
-const EXPIRY_MS = 1 * 15 * 1000; // 60 second
-
-function createQR(amount: number, expiresAt: number): QRResult {
-  console.log('HELLO')
-  const individualInfo = new IndividualInfo(
-    MERCHANT.accountId,
-    MERCHANT.name,
-    MERCHANT.city,
-    {
-      currency: khqrData.currency.khr,
-      amount,
-      expirationTimestamp: expiresAt,
-    },
-  );
-
-  ; (globalThis as any).c = 0
-  const result: KHQRResponse = new BakongKHQR().generateIndividual(individualInfo);
-  // const result: KHQRResponse = new BakongKHQR().generateIndividual(individualInfo);
-
-  console.log('result: ', result);
-  const qr = result.data?.qr;
-
-  if (result.status.code !== 0 || typeof qr !== 'string') {
-    return {
-      ok: false,
-      error: result.status.message ?? String(qr),
-    }
-  }
-
-  if (!isCrcValid(qr)) {
-    return { ok: false, error: 'QR checksum is invalid' }
-  }
-
-  return {
-    ok: true,
-    qr,
-    md5: result.data!.md5,
-  }
-}
+const POLL_MS = 3000
 
 function formatTime(seconds: number) {
   const m = Math.floor(seconds / 60)
@@ -66,30 +13,69 @@ function formatTime(seconds: number) {
 }
 
 export default function QRPage() {
-  const order = useLocation().state as Order | null;
-  const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const [order, setOrder] = useState<Order | null>(null)
+  const [error, setError] = useState('')
+  const [now, setNow] = useState(() => Date.now())
 
-  const [expiresAt] = useState(() => Date.now() + EXPIRY_MS);
-  const [result] = useState(() => order ? createQR(order.amount, expiresAt) : null);
-  const [status, setStatus] = useState<Status>('pending');
-  const [secondsLeft, setSecondsLeft] = useState(EXPIRY_MS / 1000);
+  const status = order?.status
 
+  // Load the order, then keep polling while it is pending
   useEffect(() => {
-    if (status !== 'pending') return;
-    const id = setInterval(() => {
-      const left = Math.max(0, Math.round((expiresAt - Date.now()) / 1000))
-      setSecondsLeft(left)
-      if (left === 0) setStatus('expired')
-    }, 1000)
-    return () => clearInterval(id)
-  }, [status, expiresAt])
+    if (!id) return
+    if (status && status !== 'pending') return // paid or expired, stop
 
-  // Opened /qr directly with no order, go back to start
-  if (!order || !result) return <Navigate to="/" replace />
+    let cancelled = false
+    // async function load() {
+    //   try {
+    //     const o = await fetchOrder(id!)
+    //     if (!cancelled) setOrder(o)
+    //   } catch {
+    //     if (!cancelled) setError('Order not foundd')
+    //   }
+    // }
 
-  if (!result.ok) return <pre>Could not create QR: {result.error}</pre>
+    async function load() {
+      try {
+        const o = await fetchOrder(id!)
+        if (cancelled) return
+        setOrder(o)
+        setError('')
+      } catch (e) {
+        if (cancelled) return
+        if (e instanceof NotFoundError) setError('Order not found')
+        // Other errors (like the API restarting) are ignored, the next poll retries
+      }
+    }
 
-  if (status === 'paid') {
+    load()
+    const timer = setInterval(load, POLL_MS)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [id, status])
+
+  // Countdown display only. The server decides when it is really expired.
+  useEffect(() => {
+    if (status !== 'pending') return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [status])
+
+  if (error) {
+    return (
+      <div style={{ textAlign: 'center' }}>
+        <p>{error}</p>
+        <button onClick={() => navigate('/')}>Back to shop</button>
+      </div>
+    )
+  }
+
+  if (!order) return <p style={{ textAlign: 'center' }}>Loading...</p>
+
+  if (order.status === 'paid') {
     return (
       <div style={{ textAlign: 'center' }}>
         <h2>Payment received</h2>
@@ -99,7 +85,7 @@ export default function QRPage() {
     )
   }
 
-  if (status === 'expired') {
+  if (order.status === 'expires') {
     return (
       <div style={{ textAlign: 'center' }}>
         <h2>QR expired</h2>
@@ -109,13 +95,15 @@ export default function QRPage() {
     )
   }
 
+  const secondsLeft = Math.max(0, Math.round((order.expiresAt - now) / 1000))
+
   return (
     <div style={{ textAlign: 'center' }}>
       <h2>{order.name}: {order.amount} KHR</h2>
-      <QRCodeSVG value={result.qr} size={280} marginSize={2} bgColor="#ffffff" fgColor="#000000" />
+      <QRCodeSVG value={order.qr} size={280} marginSize={2} bgColor="#ffffff" fgColor="#000000" />
       <p>Scan with any KHQR banking app</p>
       <p>Expires in {formatTime(secondsLeft)}</p>
-      <button onClick={() => setStatus('paid')}>I've paid</button>
+      <p>Waiting for payment...</p>
     </div>
   )
 }
