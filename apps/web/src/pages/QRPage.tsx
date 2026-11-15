@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
-import { fetchOrder, NotFoundError } from '../lib/api'
-import type { Order } from '../lib/api'
+import { createOrder, fetchOrder, NotFoundError } from '../lib/api'
+import type { Order } from '../types/order'
 
 const POLL_MS = 3000
+const OFFLINE_AFTER_FAILS = 3
 
 function formatTime(seconds: number) {
   const m = Math.floor(seconds / 60)
@@ -17,7 +18,9 @@ export default function QRPage() {
   const navigate = useNavigate()
   const [order, setOrder] = useState<Order | null>(null)
   const [error, setError] = useState('')
+  const [failedPolls, setFailedPolls] = useState(0)
   const [now, setNow] = useState(() => Date.now())
+  const [renewing, setRenewing] = useState(false)
 
   const status = order?.status
 
@@ -27,25 +30,20 @@ export default function QRPage() {
     if (status && status !== 'pending') return // paid or expired, stop
 
     let cancelled = false
-    // async function load() {
-    //   try {
-    //     const o = await fetchOrder(id!)
-    //     if (!cancelled) setOrder(o)
-    //   } catch {
-    //     if (!cancelled) setError('Order not foundd')
-    //   }
-    // }
 
     async function load() {
+      // Skip polls while the tab is hidden (saves the daily Bakong quota)
+      if (document.hidden) return
       try {
         const o = await fetchOrder(id!)
         if (cancelled) return
         setOrder(o)
         setError('')
+        setFailedPolls(0)
       } catch (e) {
         if (cancelled) return
         if (e instanceof NotFoundError) setError('Order not found')
-        // Other errors (like the API restarting) are ignored, the next poll retries
+        else setFailedPolls((n) => n + 1) // the next poll retries
       }
     }
 
@@ -64,6 +62,19 @@ export default function QRPage() {
     return () => clearInterval(timer)
   }, [status])
 
+  async function renew() {
+    setRenewing(true)
+    try {
+      const next = await createOrder('coffee')
+      navigate(`/qr/${next.id}`, { replace: true })
+      setOrder(null)
+    } catch {
+      setError('Could not create a new QR. Is the API running?')
+    } finally {
+      setRenewing(false)
+    }
+  }
+
   if (error) {
     return (
       <div style={{ textAlign: 'center' }}>
@@ -73,7 +84,13 @@ export default function QRPage() {
     )
   }
 
-  if (!order) return <p style={{ textAlign: 'center' }}>Loading...</p>
+  if (!order) {
+    return (
+      <p style={{ textAlign: 'center' }}>
+        {failedPolls >= OFFLINE_AFTER_FAILS ? 'Cannot reach the API. Retrying...' : 'Loading...'}
+      </p>
+    )
+  }
 
   if (order.status === 'paid') {
     return (
@@ -85,12 +102,15 @@ export default function QRPage() {
     )
   }
 
-  if (order.status === 'expires') {
+  if (order.status === 'expired') {
     return (
       <div style={{ textAlign: 'center' }}>
         <h2>QR expired</h2>
-        <p>Please create a new one.</p>
-        <button onClick={() => navigate('/')}>Start over</button>
+        <p>Please generate a new one.</p>
+        <button onClick={renew} disabled={renewing}>
+          {renewing ? 'Creating...' : 'Generate new QR'}
+        </button>{' '}
+        <button onClick={() => navigate('/')}>Back to shop</button>
       </div>
     )
   }
@@ -103,7 +123,11 @@ export default function QRPage() {
       <QRCodeSVG value={order.qr} size={280} marginSize={2} bgColor="#ffffff" fgColor="#000000" />
       <p>Scan with any KHQR banking app</p>
       <p>Expires in {formatTime(secondsLeft)}</p>
-      <p>Waiting for payment...</p>
+      <p>
+        {failedPolls >= OFFLINE_AFTER_FAILS
+          ? 'Connection problem, retrying...'
+          : 'Waiting for payment...'}
+      </p>
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import { Route, Routes } from 'react-router-dom'
 import './App.css'
 import CheckoutPage from './pages/CheckoutPage'
-import QRPage from './pages/QrPage'
+import QRPage from './pages/QRPage'
 
 function App() {
   return (

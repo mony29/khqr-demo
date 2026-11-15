@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { useState } from "react";
-import { CreateOrder } from "../lib/api";
+import { createOrder } from "../lib/api";
 
 export default function CheckoutPage() {
   const navigate = useNavigate();
@@ -11,7 +11,7 @@ export default function CheckoutPage() {
     setLoading(true);
     setError("");
     try {
-      const order = await CreateOrder("coffee");
+      const order = await createOrder("coffee");
       navigate(`/qr/${order.id}`);
     } catch {
       setError("Something went wrong. Is the API running?");
@@ -21,9 +21,9 @@ export default function CheckoutPage() {
 
   return (
     <section id="center">
-      <h2>Coffee</h2>
+      <h2>Buy me coffee</h2>
       <button type="button" onClick={handleCheckout} disabled={loading}>
-        {loading ? "Creating order..." : "Checkout"}
+        {loading ? "Creating order..." : "Pay with KHQR"}
       </button>
       {error && <p>{error}</p>}
     </section>

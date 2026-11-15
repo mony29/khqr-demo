@@ -1,4 +1,5 @@
 import * as mod from 'bakong-khqr'
+import Env from './constants/env.js'
 
 // Package is CommonJS, so the real exports may sit under `default`
 const pkg: any = (mod as any).default ?? mod
@@ -29,9 +30,9 @@ export function createKHQR(amount: number, expiresAt: number): QRResult {
   ;(globalThis as any).c = 0
 
   const info = new IndividualInfo(
-    process.env.MERCHANT_ACCOUNT_ID,
-    process.env.MERCHANT_NAME,
-    process.env.MERCHANT_CITY,
+    Env.MERCHANT_ACCOUNT_ID,
+    Env.MERCHANT_NAME,
+    Env.MERCHANT_CITY,
     {
       currency: khqrData.currency.khr,
       amount,
@@ -39,10 +40,7 @@ export function createKHQR(amount: number, expiresAt: number): QRResult {
     },
   )
 
-  console.log('info: ', info)
-
   const result = new BakongKHQR().generateIndividual(info)
-  console.log('result: ', result)
   const qr = result?.data?.qr
 
   if (result?.status?.code !== 0 || typeof qr !== 'string') {
