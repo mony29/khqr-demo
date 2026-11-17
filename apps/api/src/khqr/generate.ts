@@ -1,5 +1,5 @@
 import * as mod from 'bakong-khqr'
-import Env from './constants/env.js'
+import Env from '../config/env.js'
 
 // Package is CommonJS, so the real exports may sit under `default`
 const pkg: any = (mod as any).default ?? mod

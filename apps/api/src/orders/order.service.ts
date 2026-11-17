@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { bakongEnabled, checkPaid } from './bakong.js'
-import { createKHQR } from './khqr.js'
-import type { Order, PublicOrder } from './types/order.js'
-
-const PRODUCTS: Record<string, { name: string; amount: number }> = {
-  coffee: { name: 'Coffee', amount: 100 }, // KHR
-}
+import { bakongEnabled, checkPaid } from '../bakong/client.js'
+import { AppError } from '../errors.js'
+import { createKHQR } from '../khqr/generate.js'
+import { orderStore } from './order.store.js'
+import type { Order, PublicOrder } from './order.types.js'
+import { PRODUCTS } from './products.js'
 
 const EXPIRY_MS = 5 * 60 * 1000
 // 5 min / 15 s = about 20 calls per order, so roughly 5 test orders a day.
@@ -13,21 +12,19 @@ const MIN_CHECK_INTERVAL_MS = 15_000
 // Keep finished orders a while so late page loads still work, then drop them
 const KEEP_AFTER_EXPIRY_MS = 60 * 60 * 1000
 
-const orders = new Map<string, Order>()
-
 export function toPublic(o: Order): PublicOrder {
   const { id, name, amount, qr, status, expiresAt } = o
   return { id, name, amount, qr, status, expiresAt }
 }
 
-export function createOrder(productId: string): PublicOrder | { error: string } {
+export function createOrder(productId: string): PublicOrder {
   const product = PRODUCTS[productId]
-  if (!product) return { error: 'Unknown product' }
+  if (!product) throw new AppError(400, 'Unknown product')
 
   const now = Date.now()
   const expiresAt = now + EXPIRY_MS
   const result = createKHQR(product.amount, expiresAt)
-  if (!result.ok) return { error: result.error }
+  if (!result.ok) throw new AppError(400, result.error)
 
   const order: Order = {
     id: randomUUID(),
@@ -41,13 +38,13 @@ export function createOrder(productId: string): PublicOrder | { error: string } 
     createdAt: now,
     lastCheckedAt: 0,
   }
-  orders.set(order.id, order)
+  orderStore.save(order)
   return toPublic(order)
 }
 
-export async function getOrder(id: string): Promise<PublicOrder | undefined> {
-  const order = orders.get(id)
-  if (!order) return undefined
+export async function getOrder(id: string): Promise<PublicOrder> {
+  const order = orderStore.get(id)
+  if (!order) throw new AppError(404, 'Order not found')
 
   if (order.status === 'pending') {
     const now = Date.now()
@@ -56,7 +53,8 @@ export async function getOrder(id: string): Promise<PublicOrder | undefined> {
     if (due && bakongEnabled()) {
       // Set BEFORE awaiting so parallel requests don't trigger a second call
       order.lastCheckedAt = now
-      if (await checkPaid(order) && order.status === 'pending') order.status = 'paid'
+      const result = await checkPaid(order)
+      if (result === 'paid' && order.status === 'pending') order.status = 'paid'
     }
 
     // Paid is checked first, so a payment right before expiry still counts
@@ -68,19 +66,18 @@ export async function getOrder(id: string): Promise<PublicOrder | undefined> {
 }
 
 // Dev only: pretend the payment arrived
-export function markPaid(id: string): PublicOrder | undefined {
-  const order = orders.get(id)
-  if (!order || order.status !== 'pending') return undefined
+export function markPaid(id: string): PublicOrder {
+  const order = orderStore.get(id)
+  if (!order || order.status !== 'pending') {
+    throw new AppError(404, 'Order not found or not pending')
+  }
   order.status = 'paid'
   return toPublic(order)
 }
 
-// Drop old orders so the in-memory map does not grow forever
+// Drop old orders so the in-memory store does not grow forever
 export function startCleanup(): void {
   setInterval(() => {
-    const cutoff = Date.now() - KEEP_AFTER_EXPIRY_MS
-    for (const [id, o] of orders) {
-      if (o.expiresAt < cutoff) orders.delete(id)
-    }
+    orderStore.deleteExpiredBefore(Date.now() - KEEP_AFTER_EXPIRY_MS)
   }, 10 * 60 * 1000).unref()
 }
